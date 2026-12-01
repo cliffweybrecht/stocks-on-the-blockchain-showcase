@@ -1,0 +1,10 @@
+# Extend the default gitleaks rules. The only allowlisted value is the public
+# USDG stablecoin contract on Robinhood Chain, which appears in sample data as
+# "stableToken" and trips the generic-api-key rule. It is not a secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public USDG contract address on Robinhood Chain (not a secret)"
+regexTarget = "match"
+regexes = ['''0x5fc5360d0400a0fd4f2af552add042d716f1d168''']
