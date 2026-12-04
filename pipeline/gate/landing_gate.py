@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # Curated excerpt from the private Stocks on the Blockchain pipeline (stocksontheblockchain.com).
-# Paths and config were replaced with environment variables; see ../../.env.example. Not runnable on its own.
+# Machine paths were replaced with PIPELINE_ROOT-relative paths and config with environment variables (see .env.example). Not runnable on its own.
+import os as _os; WS=_os.environ.get('PIPELINE_ROOT','.')
 """Landing gate for rule-A rows (rule-A hardening, adopted 2026-11-11). Read-only, 0 RPC.
 usage: landing_gate.py CHAIN DAY      CHAIN in base|robinhood|bnb|solana (solana: 2026-11-17, same checks; base row = nightly-final/solana/DAY.json)
 Prints one JSON line {ok, landFile, combined24hUsd, sha256, checks, failed}. Exit 0 only when the day's rule-A row is
 complete and consistent, so a lander that calls this can never land the plain nightly row (rule A skipped) by accident.
 Days on/after GUARD_FROM (env, default 2026-11-12) also need audit.ruleAGuard.status == 'pass'."""
 import json, sys, os, hashlib
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rule_a')); import selftrade as ST
+sys.path.insert(0, WS+'/selftrade'); import selftrade as ST
 CH, D = sys.argv[1], sys.argv[2]
-SA = os.environ.get('SA', 'staging/selftrade-A/'); MP = os.environ.get('MP', 'staging/mm-pass/')
-NF = os.environ.get('NF', 'staging/nightly-final/'); GUARD_FROM = os.environ.get('GUARD_FROM', '2026-11-12')
+SA = os.environ.get('SA', WS+'/backfill-final/selftrade-A/'); MP = os.environ.get('MP', WS+'/backfill-final/mm-pass/')
+NF = os.environ.get('NF', WS+'/nightly-final/'); GUARD_FROM = os.environ.get('GUARD_FROM', '2026-11-12')
 sha = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest()
 chk = []; ctx = {}
 def c(name, cond, detail=''):

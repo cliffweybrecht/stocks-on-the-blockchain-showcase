@@ -1,6 +1,7 @@
 # Curated excerpt from the private Stocks on the Blockchain pipeline (stocksontheblockchain.com).
-# Paths and config were replaced with environment variables; see ../../.env.example. Not runnable on its own.
-"""Rule-A hardening guards (adopted 2026-11-11).
+# Machine paths were replaced with PIPELINE_ROOT-relative paths and config with environment variables (see .env.example). Not runnable on its own.
+import os as _os; WS=_os.environ.get('PIPELINE_ROOT','.')
+"""Rule-A hardening guards.
 
 Purpose: rule A must never be silently skipped. These checks do NOT change the rule, its params, or any removed USD;
 they only decide whether an adapter run may write its .ok (BLOCK) and add a 'ruleAGuard' block to the audit file

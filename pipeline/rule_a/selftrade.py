@@ -1,6 +1,7 @@
 # Curated excerpt from the private Stocks on the Blockchain pipeline (stocksontheblockchain.com).
-# Paths and config were replaced with environment variables; see ../../.env.example. Not runnable on its own.
-"""Chain-neutral self-trade (round-trip) rule, variant A (adopted 2026-11-10; applied identically on all four chains).
+# Machine paths were replaced with PIPELINE_ROOT-relative paths and config with environment variables (see .env.example). Not runnable on its own.
+import os as _os; WS=_os.environ.get('PIPELINE_ROOT','.')
+"""Chain-neutral self-trade (round-trip) rule, variant A (adopted 2026-11-10).
 
 Unit: (wallet W, stock token T, venue V, ET day). V = a counted pool / singleton manager / MM-RFQ venue.
 W = the holder whose stock balance changes in the tx (EVM: per-tx net of stock Transfer flows; Solana: token-account
@@ -24,6 +25,11 @@ RULE_TEXT=("self-trade rule A (per wallet x stock x venue x ET day): drop the wa
  "(|bought-sold| <= 5% of max, both with the venue and across its whole day in the stock), and >=50% of its trades with the venue form "
  "consecutive buy/sell pairs of equal size (within 2%) within 900 s; dropped USD = exact counted USD of the venue's executions in those txs "
  "(only the wallet's share when a tx has several traders)")
+# 2026-12-03 cross-asset pool fix (adopted 2026-12-03, identical on all chains): in a pool whose counted
+# volume is booked to a different token than the flagged one (two-stock pool), the flagged wallet's executions are removed from the
+# counted token's row by the same exact counted USD, instead of removing $0. Params, the 50x wash rule and the $0-liquidity drop are unchanged.
+RULE_TEXT=RULE_TEXT+("; in a two-stock pool whose counted volume is booked to the other stock, the flagged wallet's executions in those txs are "
+ "removed from the counted stock's row by the same exact counted USD")
 ZERO='0x'+'0'*40
 
 class Legs:
@@ -80,22 +86,46 @@ def evaluate(legs,p=PARAMS_A):
   drops=[(w,tok,v,tx,sh) for w,tok,v,tx,t,sg,q,sh in legs.L if (w,tok,v) in flagged]
   return flagged,drops
 
-def apply(flagged,drops,usd_of,meta):
+def apply(flagged,drops,usd_of,meta,cross_of=None):
   """usd_of(tx,venue,token)-> exact counted USD of the venue's executions in tx for token (0/None if not counted).
+  cross_of(tx,venue,token)-> [(book_venue, counted_token, usd), ...]: exact counted USD of the venue's executions in tx that the row
+  books to a DIFFERENT token (two-stock pool; book_venue = the row pool that carries it). Used only when usd_of is 0 (cross-asset fix,
+  2026-12-03). A wallet's tx is removed at most once per (venue, counted token), so a wallet flagged on both tokens of one pool is
+  never removed twice.
   -> audit dict with per-(venue,token) removed USD and per-wallet totals."""
-  rem=C.Counter(); n=C.Counter(); byw=C.defaultdict(lambda:[0.0,0]); miss=0; seen=set()
+  rem=C.Counter(); n=C.Counter(); byw=C.defaultdict(lambda:[0.0,0]); miss=0; seen=set(); pend=[]; xs=C.Counter(); xn=C.Counter()
   for w,tok,v,tx,sh in drops:
     if (w,tok,v,tx) in seen: continue
     seen.add((w,tok,v,tx))
     u=usd_of(tx,v,tok)
-    if not u: miss+=1; continue
+    if not u:
+      if cross_of is not None: pend.append((w,tok,v,tx,sh))
+      else: miss+=1
+      continue
     x=u*min(1.0,sh); rem[(v,tok)]+=x; n[(v,tok)]+=1; byw[w][0]+=x; byw[w][1]+=1
     f=flagged[(w,tok,v)]; f['removedUsd']=f.get('removedUsd',0.0)+x; f['txs']=f.get('txs',0)+1
-  for f in flagged.values(): f['removedUsd']=round(f.get('removedUsd',0.0),2)
+  # cross-asset pass (after every direct removal, so a tx the wallet already lost on the counted token's own cell is skipped)
+  xseen=set()
+  for w,tok,v,tx,sh in pend:
+    hit=False
+    for bv,y,u in (cross_of(tx,v,tok) or ()):
+      if not u or y==tok or (w,y,v,tx) in seen or (w,y,v,bv,tx) in xseen: continue
+      xseen.add((w,y,v,bv,tx)); hit=True
+      x=u*min(1.0,sh); rem[(bv,y)]+=x; n[(bv,y)]+=1; byw[w][0]+=x; byw[w][1]+=1
+      f=flagged[(w,tok,v)]; f['removedUsd']=f.get('removedUsd',0.0)+x; f['txs']=f.get('txs',0)+1
+      f['crossAssetRemovedUsd']=f.get('crossAssetRemovedUsd',0.0)+x; f.setdefault('countedTokens',[])
+      if y not in f['countedTokens']: f['countedTokens'].append(y)
+      xs[(bv,y,tok)]+=x; xn[(bv,y,tok)]+=1
+    if not hit: miss+=1
+  for f in flagged.values():
+    f['removedUsd']=round(f.get('removedUsd',0.0),2)
+    if 'crossAssetRemovedUsd' in f: f['crossAssetRemovedUsd']=round(f['crossAssetRemovedUsd'],2)
   return dict(meta,rule=RULE_TEXT,params=PARAMS_A,generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z'),
     removedUsdTotal=round(sum(rem.values()),2),
     removedByKind={k:round(sum(u for (v,t),u in rem.items() if meta.get('kind',{}).get(v,'pool')==k),2) for k in ('pool','mm')},
     dropsWithoutCountedUsd=miss,
+    crossAsset=dict(removedUsd=round(sum(xs.values()),2),byPool=[dict(venue=bv,countedToken=y,flaggedToken=t,usd=round(u,2),txs=xn[(bv,y,t)])
+      for (bv,y,t),u in sorted(xs.items(),key=lambda x:-x[1])]),
     removedByVenueToken=[dict(venue=v,token=t,usd=round(u,2),txs=n[(v,t)]) for (v,t),u in sorted(rem.items(),key=lambda x:-x[1])],
     wallets=[dict(wallet=w,removedUsd=round(x[0],2),txs=x[1]) for w,x in sorted(byw.items(),key=lambda x:-x[1][0])],
     cells=sorted(flagged.values(),key=lambda f:-f.get('removedUsd',0))),rem

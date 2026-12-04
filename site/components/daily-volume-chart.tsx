@@ -332,13 +332,17 @@ export function DailyVolumeChart({
       : baseHeadline;
   const robinhoodInView = snapshotContributions.some((row) => row.label === "Robinhood Chain");
   const showHeadline = headline.volumeUsd !== null;
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((frac) => map.maxY * frac);
-  const dayTicks = volumeChartXTicks(visible);
-  const xTicks = showHourlyAxis
-    ? hourlyVolumeChartXTicks(hourSlots.map((t) => ({ t, volumeUsd: 0, kind: "rolling_24h" as const })))
-    : selectDateAxisLabelTicks(dayTicks, range === "24h" ? "7d" : range, (tick) => map.x(tick));
+  // Hover moves update state on every pointer event. Keep the geometry out of that path.
+  const yTicks = useMemo(() => [0, 0.25, 0.5, 0.75, 1].map((frac) => map.maxY * frac), [map]);
+  const xTicks = useMemo(
+    () =>
+      showHourlyAxis
+        ? hourlyVolumeChartXTicks(hourSlots.map((t) => ({ t, volumeUsd: 0, kind: "rolling_24h" as const })))
+        : selectDateAxisLabelTicks(volumeChartXTicks(visible), range === "24h" ? "7d" : range, (tick) => map.x(tick)),
+    [showHourlyAxis, hourSlots, visible, range, map],
+  );
   const plotBottom = VOLUME_CHART_PAD.top + VOLUME_CHART_INNER_H;
-  const closedPaths = monotoneVolumePaths(visible, map, plotBottom);
+  const closedPaths = useMemo(() => monotoneVolumePaths(visible, map, plotBottom), [visible, map, plotBottom]);
   const showMarket = !isMarketValueHidden() && metric === "market-value";
   const showLiquidity = metric === "liquidity";
   const marketView = useMemo(() => marketValueRangeView(marketValue, range), [marketValue, range]);
